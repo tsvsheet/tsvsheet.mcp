@@ -3,98 +3,90 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
+	"os"
+	"syscall"
 	"testing"
 
+	app "github.com/gomatic/go-app"
+	errs "github.com/gomatic/go-error"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 
-	"github.com/tsvsheet/tsvsheet.mcp/internal/app"
+	server "github.com/tsvsheet/tsvsheet.mcp/internal/app"
 	"github.com/tsvsheet/tsvsheet.mcp/internal/constants"
 )
 
-// stubCommand builds a minimal cli.Command whose Action returns err. It skips
-// flag parsing so the ambient test-binary args (-test.*) never reach the parser.
-func stubCommand(err error) *cli.Command {
-	return &cli.Command{
-		Name:            "x",
-		SkipFlagParsing: true,
-		Writer:          io.Discard,
-		Action:          func(context.Context, *cli.Command) error { return err },
+// runMain runs the program, with action in place of its own unless action is nil,
+// and returns its exit codes and its log. No client answers on its transport.
+func runMain(t *testing.T, stdout io.Writer, action cli.ActionFunc, args ...string) ([]int, string) {
+	t.Helper()
+	var logs bytes.Buffer
+	var codes []int
+	cmd := createApp(noTransport{}, stdout, &logs)
+	cmd.Writer = io.Discard
+	if action != nil {
+		cmd.Action = action
 	}
+	app.Run(t.Context(), cmd, append([]string{name}, args...), func(code int) { codes = append(codes, code) })
+	return codes, logs.String()
 }
+
+const errNoTransport errs.Const = "no transport"
+
+// noTransport refuses each connection, so a test sees an attempt to serve.
+type noTransport struct{}
+
+func (noTransport) Connect(context.Context) (mcp.Connection, error) { return nil, errNoTransport }
 
 func TestVersion(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "dev", version)
+	var stdout bytes.Buffer
+	cmd := createApp(noTransport{}, io.Discard, io.Discard)
+	cmd.Writer = &stdout
+	require.NoError(t, cmd.Run(t.Context(), []string{name, "--version"}))
+	assert.Contains(t, stdout.String(), "dev")
 }
 
-func TestServe(t *testing.T) {
-	origServer, origRun := newServer, runServer
-	t.Cleanup(func() { newServer, runServer = origServer, origRun })
+// The program serves a real client over its transport, and it ends without an
+// error when the client leaves.
+func TestServesAClient(t *testing.T) {
+	t.Parallel()
+	near, far := mcp.NewInMemoryTransports()
+	served := make(chan error, 1)
+	go func() { served <- createApp(near, io.Discard, io.Discard).Run(t.Context(), []string{name}) }()
 
-	sentinel := app.NewServer("stub")
-	var gotServer *mcp.Server
-	newServer = func(app.Version) *mcp.Server { return sentinel }
-	runServer = func(_ context.Context, s *mcp.Server, _ mcp.Transport) error {
-		gotServer = s
-		return nil
-	}
-
-	require.NoError(t, serve(context.Background(), nil))
-	assert.Same(t, sentinel, gotServer)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), far, nil)
+	require.NoError(t, err)
+	assert.Equal(t, version, session.InitializeResult().ServerInfo.Version)
+	tools, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Len(t, tools.Tools, 4)
+	require.NoError(t, session.Close())
+	require.NoError(t, <-served)
 }
 
-func TestCreateApp(t *testing.T) {
-	origRun := runServer
-	t.Cleanup(func() { runServer = origRun })
-	runServer = func(context.Context, *mcp.Server, mcp.Transport) error { return nil }
+// A signal is a normal end of a server that a client uses.
+func TestServingEndsWithoutAnErrorOnASignal(t *testing.T) {
+	near, far := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- createApp(near, io.Discard, io.Discard).Run(ctx, []string{name}) }()
+	_, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), far, nil)
+	require.NoError(t, err)
 
-	cmd := createApp()
-	require.NotNil(t, cmd)
-	assert.Equal(t, name, cmd.Name)
-	assert.Equal(t, version, cmd.Version)
-
-	// Running with just the program name takes the normal path: the root Action
-	// (serve) runs, dialing the stubbed runServer.
-	require.NoError(t, cmd.Run(context.Background(), []string{name}))
+	cancel()
+	require.NoError(t, <-served)
 }
 
-func TestRun(t *testing.T) {
-	origCreator := appCreator
-	t.Cleanup(func() { appCreator = origCreator })
-
-	tests := []struct {
-		actionErr error
-		name      string
-		want      int
-	}{
-		{name: "success returns zero", actionErr: nil, want: 0},
-		{name: "action error returns one", actionErr: constants.ErrParse, want: 1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			appCreator = func() *cli.Command { return stubCommand(tt.actionErr) }
-			assert.Equal(t, tt.want, run([]string{"x"}))
-		})
-	}
-}
-
-func TestMainFunc(t *testing.T) {
-	origCreator, origExit := appCreator, osExit
-	t.Cleanup(func() { appCreator, osExit = origCreator, origExit })
-
-	appCreator = func() *cli.Command { return stubCommand(nil) }
-
-	var code int
-	osExit = func(c int) { code = c }
-
-	main()
-	assert.Equal(t, 0, code)
+func TestServeFailureIsReported(t *testing.T) {
+	codes, logs := runMain(t, io.Discard, nil)
+	assert.Equal(t, []int{1}, codes)
+	assert.Contains(t, logs, name, "the failure names the command")
+	assert.Contains(t, logs, errNoTransport.Error())
 }
 
 // TestInstructionsFlagPrintsAndServesNothing pins the flag's contract: it
@@ -102,39 +94,20 @@ func TestMainFunc(t *testing.T) {
 // opening a transport, so it can be piped into an agent's configuration
 // without a server ever starting.
 func TestInstructionsFlagPrintsAndServesNothing(t *testing.T) {
-	origRun, origOut := runServer, stdout
-	t.Cleanup(func() { runServer, stdout = origRun, origOut })
-
-	served := false
-	runServer = func(context.Context, *mcp.Server, mcp.Transport) error {
-		served = true
-		return nil
-	}
 	var out bytes.Buffer
-	stdout = &out
-
-	assert.Equal(t, 0, run([]string{name, "--instructions"}))
-	assert.Equal(t, string(app.Instructions()), out.String())
-	assert.False(t, served, "the flag starts no server")
+	codes, logs := runMain(t, &out, nil, "--instructions")
+	assert.Empty(t, codes)
+	assert.Empty(t, logs)
+	assert.Equal(t, string(server.Instructions()), out.String())
 }
 
-func TestWithoutTheFlagTheServerRuns(t *testing.T) {
-	origRun := runServer
-	t.Cleanup(func() { runServer = origRun })
-	served := false
-	runServer = func(context.Context, *mcp.Server, mcp.Transport) error {
-		served = true
-		return nil
-	}
-	assert.Equal(t, 0, run([]string{name}))
-	assert.True(t, served)
-}
+const errDiskFull errs.Const = "no space left on device"
 
 // failingWriter fails every write, standing in for a full disk or a closed
 // descriptor.
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+func (failingWriter) Write([]byte) (int, error) { return 0, errDiskFull }
 
 // TestInstructionsWriteFailureIsReported pins the fix for a defect an
 // adversarial pass found: the flag exists to be redirected into a
@@ -142,17 +115,10 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space
 // truncated config reported as success is worse than a failure, because the
 // caller cannot tell it happened.
 func TestInstructionsWriteFailureIsReported(t *testing.T) {
-	origOut := stdout
-	t.Cleanup(func() { stdout = origOut })
-	var diagnostics bytes.Buffer
-	stdout = failingWriter{}
-	prev := stderr
-	stderr = &diagnostics
-	t.Cleanup(func() { stderr = prev })
-
-	assert.Equal(t, 1, run([]string{name, "--instructions"}))
-	assert.Contains(t, diagnostics.String(), name, "the failure names the command")
-	assert.Contains(t, diagnostics.String(), constants.ErrWriteInstructions.Error(),
+	codes, logs := runMain(t, failingWriter{}, nil, "--instructions")
+	assert.Equal(t, []int{1}, codes)
+	assert.Contains(t, logs, name, "the failure names the command")
+	assert.Contains(t, logs, constants.ErrWriteInstructions.Error(),
 		"and the specific sentinel, so a caller can tell a failed write from a transport fault")
 }
 
@@ -160,18 +126,40 @@ func TestInstructionsWriteFailureIsReported(t *testing.T) {
 // error, not merely that one occurred: a mutation swapping it for an unrelated
 // sentinel previously survived.
 func TestInstructionsWriteFailureCarriesItsSentinel(t *testing.T) {
-	origOut := stdout
-	t.Cleanup(func() { stdout = origOut })
-	stdout = failingWriter{}
-	err := serve(context.Background(), instructionsCommand())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrWriteInstructions)
+	t.Parallel()
+	err := createApp(noTransport{}, failingWriter{}, io.Discard).Run(t.Context(), []string{name, "--instructions"})
+	require.ErrorIs(t, err, constants.ErrWriteInstructions)
+	require.ErrorIs(t, err, errDiskFull)
 }
 
-// instructionsCommand is a parsed command with --instructions set.
-func instructionsCommand() *cli.Command {
-	cmd := createApp()
-	cmd.Writer = io.Discard
-	_ = cmd.Set(flagInstructions, "true")
-	return cmd
+// Ctrl-C and a plain kill both end the context of the running command.
+func TestSignalsEndTheCommand(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		cause  string
+		signal syscall.Signal
+	}{
+		{name: "SIGINT", signal: syscall.SIGINT, cause: "interrupt signal received"},
+		{name: "SIGTERM", signal: syscall.SIGTERM, cause: "terminated signal received"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wait := func(ctx context.Context, _ *cli.Command) error {
+				if err := syscall.Kill(os.Getpid(), tt.signal); err != nil {
+					return err
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			codes, logs := runMain(t, io.Discard, wait)
+			assert.Equal(t, []int{1}, codes)
+			assert.Contains(t, logs, tt.cause)
+		})
+	}
+}
+
+func TestMainRunsTheArguments(t *testing.T) {
+	original := os.Args
+	t.Cleanup(func() { os.Args = original })
+	os.Args = []string{name, "--version"}
+	assert.NotPanics(t, main)
 }

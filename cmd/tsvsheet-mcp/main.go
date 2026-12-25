@@ -8,15 +8,17 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
+	"log/slog"
 	"os"
-	"os/signal"
 
+	app "github.com/gomatic/go-app"
+	"github.com/gomatic/go-log"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/urfave/cli/v3"
 
-	"github.com/tsvsheet/tsvsheet.mcp/internal/app"
+	server "github.com/tsvsheet/tsvsheet.mcp/internal/app"
 	"github.com/tsvsheet/tsvsheet.mcp/internal/constants"
 )
 
@@ -40,71 +42,46 @@ Tools:
 // version is the application version. Set via ldflags: -X main.version=1.0.0
 var version = "dev"
 
-// The following are indirected so the run path stays testable without opening a
-// real stdio session: osExit observes the process exit code, appCreator builds
-// the CLI, and newServer/runServer/transport are the seams the root Action
-// dials through.
-var (
-	osExit                   = os.Exit
-	appCreator               = createApp
-	newServer                = app.NewServer
-	runServer                = app.Run
-	transport  mcp.Transport = &mcp.StdioTransport{}
-)
-
-func main() { osExit(run(os.Args)) }
-
-// run builds and executes the CLI, returning the process exit code. Keeping the
-// exit code a return value (rather than calling os.Exit here) makes the whole
-// run path testable.
-func run(args []string) int {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, os.Kill)
-	defer cancel()
-
-	if err := appCreator().Run(ctx, args); err != nil {
-		reportFailure(err)
-		return 1
-	}
-	return 0
+func main() {
+	app.Run(context.Background(), createApp(&mcp.StdioTransport{}, os.Stdout, os.Stderr), os.Args, os.Exit)
 }
-
-// The process streams, indirected so a test can read what an operator sees.
-var (
-	stdout io.Writer = os.Stdout
-	stderr io.Writer = os.Stderr
-)
-
-// reportFailure names what went wrong on the error stream. urfave/cli only
-// prints an Action error that implements ExitCoder, and these sentinels do
-// not, so without this a refusal exits non-zero in silence — indistinguishable
-// in a pipeline from a transport fault.
-func reportFailure(err error) { _, _ = fmt.Fprintln(stderr, name+": "+err.Error()) }
 
 // flagInstructions names the flag that prints the server's usage guidance
 // instead of serving — the text an agent is given at initialize, so it can be
 // piped into a configuration without starting anything.
 const flagInstructions = "instructions"
 
-// serve is the root Action: with --instructions it prints the guidance and
-// returns; otherwise it builds the MCP server and serves it over the
-// configured transport until the context is cancelled or the client
-// disconnects.
-func serve(ctx context.Context, c *cli.Command) error {
-	if c != nil && c.Bool(flagInstructions) {
+// serve returns the root Action: with --instructions it prints the guidance to
+// stdout and returns; otherwise it builds the MCP server and serves it over
+// transport until the context is cancelled or the client disconnects.
+func serve(transport mcp.Transport, stdout io.Writer) cli.ActionFunc {
+	return func(ctx context.Context, c *cli.Command) error {
+		if !c.Bool(flagInstructions) {
+			return serveUntilDone(ctx, transport)
+		}
 		// The write is checked: the flag exists to be redirected into a
 		// configuration file, and a truncated file reported as success is
 		// worse than a failure — the caller cannot tell it happened.
-		if _, err := io.WriteString(stdout, string(app.Instructions())); err != nil {
+		if _, err := io.WriteString(stdout, string(server.Instructions())); err != nil {
 			return constants.ErrWriteInstructions.With(err)
 		}
 		return nil
 	}
-	return runServer(ctx, newServer(app.Version(version)), transport)
 }
 
-// createApp constructs the CLI: a single root command whose Action starts the
-// stdio MCP server.
-func createApp() *cli.Command {
+// serveUntilDone serves until the client disconnects or ctx ends. Both are a
+// normal end: a client stops its server with a signal.
+func serveUntilDone(ctx context.Context, transport mcp.Transport) error {
+	err := server.Run(ctx, server.NewServer(server.Version(version)), transport)
+	if !errors.Is(err, ctx.Err()) {
+		return err
+	}
+	return nil
+}
+
+// createApp constructs the CLI: a single root command whose Action serves MCP over
+// transport. The log goes to logs, because stdout carries the protocol.
+func createApp(transport mcp.Transport, stdout, logs io.Writer) *cli.Command {
 	return &cli.Command{
 		Name:                  name,
 		Usage:                 usage,
@@ -118,6 +95,7 @@ func createApp() *cli.Command {
 				Usage:   "print the usage instructions this server gives an agent, then exit",
 			},
 		},
-		Action: serve,
+		Before: app.LoggerBefore(func(*cli.Command) *slog.Logger { return log.LoggerConfig{}.NewLogger(logs) }),
+		Action: serve(transport, stdout),
 	}
 }
