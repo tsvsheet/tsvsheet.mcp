@@ -77,6 +77,7 @@ func TestEvalToolRejectsMultiCell(t *testing.T) {
 	}{
 		{name: "embedded tab", expression: "1+1\tSUM(9,9)"},
 		{name: "embedded newline", expression: "1+1\n=99"},
+		{name: "embedded carriage return", expression: "1+1\r=99"},
 	}
 
 	for _, tt := range tests {
@@ -87,4 +88,20 @@ func TestEvalToolRejectsMultiCell(t *testing.T) {
 			require.ErrorIs(t, err, constants.ErrMultiCellExpression)
 		})
 	}
+}
+
+func TestEvalToolReturnsEachValue(t *testing.T) {
+	t.Parallel()
+	result, out, err := evalTool(t.Context(), nil, EvalInput{Expression: "SEQUENCE(2,2)"})
+	require.NoError(t, err)
+	assert.Nil(t, result, "the client gets the JSON of the output")
+	assert.Equal(t, EvalOutput{Value: "1", Values: [][]string{{"1", "2"}, {"3", "4"}}}, out)
+
+	_, out, err = evalTool(t.Context(), nil, EvalInput{Expression: "SEQUENCE(1,2)"})
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"1", "2"}}, out.Values)
+
+	_, out, err = evalTool(t.Context(), nil, EvalInput{Expression: "SEQUENCE(2)"})
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"1"}, {"2"}}, out.Values)
 }

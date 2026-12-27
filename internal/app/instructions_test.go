@@ -129,11 +129,32 @@ var claims = []struct {
 		},
 	},
 	{
-		sentence: "reports one diagnostic per unknown function call, without evaluating.",
+		sentence: "reports each unknown function, each formula that Excel computes in another way, " +
+			"each wrong or unused name, and each view directive that is refused, without evaluating.",
 		holds: func(t *testing.T) {
-			_, out, err := checkTool(context.Background(), nil, CheckInput{Source: "=bogus(A1)+alsobogus(A2)\n"})
+			_, out, err := checkTool(context.Background(), nil, CheckInput{
+				Source: "=bogus(A1)+alsobogus(A2)\t=@nobody\t=-2^2\n#.header\t9x\n",
+			})
 			require.NoError(t, err)
-			assert.Len(t, out.Diagnostics, 2, "two unknown calls in one cell are two diagnostics")
+			assert.Len(t, out.Diagnostics, 5, "two unknown calls in one cell are two diagnostics")
+		},
+	},
+	{
+		sentence: "A computed value that holds a TAB or a line break has no form in tsv, so tsv is refused " +
+			"for it: ask for csv, html, or markdown.",
+		holds: func(t *testing.T) {
+			for format, isAccepted := range map[string]bool{"tsv": false, "csv": true, "html": true, "markdown": true} {
+				_, _, err := renderTool(context.Background(), nil, RenderInput{Source: "=char(10)\n", Format: format})
+				assert.Equal(t, isAccepted, err == nil, format)
+			}
+		},
+	},
+	{
+		sentence: "A formula with more than one value returns each row of values.",
+		holds: func(t *testing.T) {
+			_, out, err := evalTool(context.Background(), nil, EvalInput{Expression: "SEQUENCE(3)"})
+			require.NoError(t, err)
+			assert.Len(t, out.Values, 3)
 		},
 	},
 	{

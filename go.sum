@@ -22,10 +22,10 @@ github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfv
 github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/tsvsheet/go-isnow v0.1.10 h1:of6QVKqOWKh3bzd4WEAFXKxmqpWd+ParmCqculbmqmg=
-github.com/tsvsheet/go-isnow v0.1.10/go.mod h1:+3c6z4f0TvrNBJOzyaKi4fSuFkVXmOjNjtFDcxOs5iU=
-github.com/tsvsheet/go-tsvsheet v0.27.12 h1:bOnp8V8UCdYoRc/hV7aOy3CbCZV44tAFsqtlU5h7InU=
-github.com/tsvsheet/go-tsvsheet v0.27.12/go.mod h1:P1c6gkYhH8Or96I3cu7tEAej9Vh4MUJ/sCisCFm/ioE=
+github.com/tsvsheet/go-isnow v0.1.13 h1:SR5GnBbe5CLZhxNHTgTfO15Gg0/sOq8AF7fBQ03+GZI=
+github.com/tsvsheet/go-isnow v0.1.13/go.mod h1:fppbDZIlRZAm1pDOfs2tCbDQUmA4rYgPLL/rr5WLvm8=
+github.com/tsvsheet/go-tsvsheet v0.31.0 h1:/UCX+wyeF93ezW1+IJMQ9RTcpxdrirWIv35WRNfSHm8=
+github.com/tsvsheet/go-tsvsheet v0.31.0/go.mod h1:6ReP96Yj3MCz6MCKxYKJ/kqL0uiLfnxofnj3VmBXo2U=
 github.com/urfave/cli/v3 v3.14.0 h1:a8414NQlHJs0c/iBsulKLzlES0n/lEAskbL2LKpU4/s=
 github.com/urfave/cli/v3 v3.14.0/go.mod h1:vXn6HxPNccJSzQr2QvwVncOKrgYGIHU0HY5h8B2nQj4=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

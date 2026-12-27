@@ -37,3 +37,13 @@ func TestCheckToolParseError(t *testing.T) {
 	assert.Nil(t, result)
 	require.ErrorIs(t, err, constants.ErrParse)
 }
+
+func TestCheckToolReportsAWrongDirective(t *testing.T) {
+	t.Parallel()
+	_, out, err := checkTool(t.Context(), nil, CheckInput{Source: "=nope()\n#.header\t9x\n"})
+	require.NoError(t, err)
+	require.Len(t, out.Diagnostics, 2)
+	assert.Equal(t, "A1", out.Diagnostics[0].Cell)
+	assert.Empty(t, out.Diagnostics[1].Cell)
+	assert.Equal(t, 2, out.Diagnostics[1].Line)
+}

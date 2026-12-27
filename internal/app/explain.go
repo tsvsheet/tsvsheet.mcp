@@ -48,7 +48,7 @@ func explainTool(
 	_ *mcp.CallToolRequest,
 	in ExplainInput,
 ) (*mcp.CallToolResult, ExplainOutput, error) {
-	sheet, err := tsvsheet.Parse([]byte(in.Source))
+	sheet, err := tsvsheet.ParseWith([]byte(in.Source), tsvsheet.DefaultLimits())
 	if err != nil {
 		return nil, ExplainOutput{}, constants.ErrParse.With(err)
 	}

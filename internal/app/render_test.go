@@ -7,6 +7,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	tsvsheet "github.com/tsvsheet/go-tsvsheet"
+	"github.com/tsvsheet/go-tsvsheet/render"
 
 	"github.com/tsvsheet/tsvsheet.mcp/internal/constants"
 )
@@ -57,7 +59,7 @@ func TestRenderToolUnknownFormat(t *testing.T) {
 
 	result, _, err := renderTool(context.Background(), nil, RenderInput{Source: "1", Format: "yaml"})
 	assert.Nil(t, result)
-	require.ErrorIs(t, err, constants.ErrUnknownFormat)
+	require.ErrorIs(t, err, render.ErrUnknownFormat)
 }
 
 // TestRenderToolNamedValues pins the 023 seam at the MCP boundary: an agent
@@ -70,4 +72,32 @@ func TestRenderToolNamedValues(t *testing.T) {
 		RenderInput{Source: "=0.08 |@ named(Rate)\t=@Rate * 100"})
 	require.NoError(t, err)
 	assert.Equal(t, "0.08\t8\n", out.Rendered)
+}
+
+// A TAB in a value would read back as one more cell.
+func TestRenderToolRefusesTSVForAValueWithATab(t *testing.T) {
+	t.Parallel()
+	source := "=char(9)\tb"
+	result, _, err := renderTool(t.Context(), nil, RenderInput{Source: source})
+	assert.Nil(t, result)
+	require.ErrorIs(t, err, tsvsheet.ErrInvalidValue)
+	_, out, err := renderTool(t.Context(), nil, RenderInput{Source: source, Format: "csv"})
+	require.NoError(t, err)
+	assert.Equal(t, "\"\t\",b\n", out.Rendered)
+}
+
+func TestRenderToolMarksTheHeaderRows(t *testing.T) {
+	t.Parallel()
+	_, out, err := renderTool(t.Context(), nil, RenderInput{Source: "#.header\trows(count(1))\na\n1\n", Format: "html"})
+	require.NoError(t, err)
+	assert.Contains(t, out.Rendered, "<th>a</th>")
+	assert.Contains(t, out.Rendered, "<td>1</td>")
+}
+
+// A hidden row is still data, so an agent sees it.
+func TestRenderToolKeepsTheHiddenRows(t *testing.T) {
+	t.Parallel()
+	_, out, err := renderTool(t.Context(), nil, RenderInput{Source: "#.hide\trows(count(1))\n1\n2\n"})
+	require.NoError(t, err)
+	assert.Equal(t, "1\n2\n", out.Rendered)
 }

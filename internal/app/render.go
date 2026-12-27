@@ -1,10 +1,13 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	tsvsheet "github.com/tsvsheet/go-tsvsheet"
+	"github.com/tsvsheet/go-tsvsheet/render"
 
 	"github.com/tsvsheet/tsvsheet.mcp/internal/constants"
 )
@@ -27,25 +30,25 @@ type RenderOutput struct {
 var renderToolDef = &mcp.Tool{
 	Name: toolRender,
 	Description: "Parse a .tsvt spreadsheet and compute every formula in place, returning the " +
-		"resulting value grid serialized as tsv (the default), csv, html, or markdown.",
+		"resulting value grid serialized as tsv (the default), csv, html, or markdown. A value that holds a TAB " +
+		"or a line break has no form in tsv, so use another format for it.",
 }
 
-// renderTool parses the source, computes the grid, and serializes it. A parse
-// failure surfaces as constants.ErrParse; an unrecognized format as
-// constants.ErrUnknownFormat — both become MCP tool-error content.
+// renderTool parses the source, computes the grid, and serializes it with its hidden
+// rows and columns. A parse failure is constants.ErrParse, an unrecognized format is
+// render.ErrUnknownFormat, and a value without a form in TSV is
+// tsvsheet.ErrInvalidValue. Each becomes MCP tool-error content.
 func renderTool(_ context.Context, _ *mcp.CallToolRequest, in RenderInput) (*mcp.CallToolResult, RenderOutput, error) {
-	sheet, err := tsvsheet.Parse([]byte(in.Source))
+	doc, err := tsvsheet.ParseDocumentWith([]byte(in.Source), tsvsheet.DefaultLimits())
 	if err != nil {
 		return nil, RenderOutput{}, constants.ErrParse.With(err)
 	}
-	format := in.Format
-	if format == "" {
-		format = string(formatTSV)
-	}
-	rendered, err := render(sheet.Compute(), Format(format))
-	if err != nil {
+	format := cmp.Or(in.Format, string(render.TSV))
+	view, _ := doc.View() // tsvsheet_check reports a directive that the engine refuses
+	var rendered strings.Builder
+	if err := render.All(doc.Sheet().Compute(), view).Write(&rendered, render.Format(format)); err != nil {
 		return nil, RenderOutput{}, err
 	}
-	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: rendered}}}
-	return result, RenderOutput{Format: format, Rendered: rendered}, nil
+	out := RenderOutput{Format: format, Rendered: rendered.String()}
+	return textResult(contentText(out.Rendered)), out, nil
 }

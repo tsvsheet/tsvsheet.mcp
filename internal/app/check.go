@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,24 +36,27 @@ type DiagnosticInfo struct {
 // list of diagnostics (empty when the sheet is clean).
 type CheckOutput struct {
 	Summary     string           `json:"summary"     jsonschema:"one-line summary: 'no diagnostics' or the finding count"`
-	Diagnostics []DiagnosticInfo `json:"diagnostics" jsonschema:"the diagnostics found, one per unknown function call"`
+	Diagnostics []DiagnosticInfo `json:"diagnostics" jsonschema:"the diagnostics found: about cells first, then about view directives"`
 }
 
 // checkToolDef describes tsvsheet_check to the agent.
 var checkToolDef = &mcp.Tool{
 	Name: toolCheck,
-	Description: "Parse a .tsvt spreadsheet and report its static diagnostics — each formula cell that " +
-		"calls an unknown function — as structured content, or 'no diagnostics' when the sheet is clean.",
+	Description: "Parse a .tsvt spreadsheet and report its static diagnostics — each unknown function, each " +
+		"formula that Excel computes in another way, each wrong or unused name, and each view directive that " +
+		"the engine refuses — as structured content, or " +
+		"'no diagnostics' when the sheet is clean.",
 }
 
 // checkTool parses the source and reports its diagnostics. A parse failure
 // surfaces as constants.ErrParse and becomes MCP tool-error content.
 func checkTool(_ context.Context, _ *mcp.CallToolRequest, in CheckInput) (*mcp.CallToolResult, CheckOutput, error) {
-	sheet, err := tsvsheet.Parse([]byte(in.Source))
+	doc, err := tsvsheet.ParseDocumentWith([]byte(in.Source), tsvsheet.DefaultLimits())
 	if err != nil {
 		return nil, CheckOutput{}, constants.ErrParse.With(err)
 	}
-	diagnostics := diagnosticInfos(tsvsheet.Check(sheet))
+	_, directives := doc.View()
+	diagnostics := diagnosticInfos(slices.Concat(tsvsheet.Check(doc.Sheet()), directives))
 	return nil, CheckOutput{Summary: summarize(diagnostics), Diagnostics: diagnostics}, nil
 }
 
@@ -60,7 +64,7 @@ func checkTool(_ context.Context, _ *mcp.CallToolRequest, in CheckInput) (*mcp.C
 func diagnosticInfos(diags []tsvsheet.Diagnostic) []DiagnosticInfo {
 	out := make([]DiagnosticInfo, len(diags))
 	for i, d := range diags {
-		out[i] = DiagnosticInfo{Cell: d.Cell, Message: d.Message}
+		out[i] = DiagnosticInfo{Cell: d.Cell, Message: d.Message, Line: d.Line}
 	}
 	return out
 }

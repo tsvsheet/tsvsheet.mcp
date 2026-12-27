@@ -44,10 +44,16 @@ Which tool answers which question:
                     a replacement for the file: formulas, comments, view
                     directives, and any shebang are absent from it. Never write a
                     render result back over the source — that discards them.
+                    A computed value that holds a TAB or a line break has no form
+                    in tsv, so tsv is refused for it: ask for csv, html, or
+                    markdown.
 
-  ` + toolCheck + `    "does this sheet call anything that does not exist?" — reports
-                    one diagnostic per unknown function call, without evaluating.
-                    That is its whole scope: it does not validate references, and
+  ` + toolCheck + `    "what is wrong with this sheet before it is computed?" — reports
+                    each unknown function, each formula that Excel computes in
+                    another way, each wrong or unused name, and each view
+                    directive that is refused, without evaluating. A finding
+                    has the address of its cell, or the physical line of its
+                    directive. That is its whole scope: it does not validate references, and
                     it cannot tell you a reference will compute to #REF!. To learn
                     that, render the sheet or explain the cell. A sheet that fails
                     to parse at all comes back as a tool error, not a diagnostic.
@@ -63,7 +69,8 @@ Which tool answers which question:
   ` + toolEval + `     "what does this one expression compute to?" — evaluates a single
                     formula, with or without a leading =, as a one-cell sheet.
                     Reach for this to check a function's behaviour without
-                    building a sheet around it.
+                    building a sheet around it. A formula with more than one
+                    value returns each row of values.
 
 Errors come back as tool errors carrying the engine's own message, so a failed
 call tells you what to fix rather than only that something failed.
