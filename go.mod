@@ -6,10 +6,10 @@ require (
 	github.com/gomatic/go-app v0.9.0
 	github.com/gomatic/go-error v0.3.19
 	github.com/gomatic/go-log v0.4.0
-	github.com/modelcontextprotocol/go-sdk v1.7.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/stretchr/testify v1.12.1
 	github.com/tsvsheet/go-tsvsheet v0.31.0
-	github.com/urfave/cli/v3 v3.14.0
+	github.com/urfave/cli/v3 v3.17.1
 )
 
 require (
